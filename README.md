@@ -37,11 +37,20 @@ Other τ²-bench versions may work, but the plug-in wraps `Environment.get_respo
 
 ## Try it free (no API keys)
 
+The example and the tests are in this repository, not in the PyPI package, so clone it first:
+
 ```bash
+git clone https://github.com/ankitgoelcmu/tau2-faults
+cd tau2-faults
 python examples/quickstart.py
 ```
 
-A scripted agent replays each airline task's reference actions while half of its tool calls fail. It prints how many tasks still end correct with and without idempotency, and confirms that replay grading matched the live database.
+A scripted agent replays each airline task's reference actions while half of its tool calls fail. It prints how many tasks still end correct with and without idempotency, and confirms that replay grading matched the live database. It takes about a minute. On a clean install (macOS, Python 3.12, τ²-bench at the commit above) it printed:
+
+```
+baseline    tasks correct 28/30   lost responses  31   deduplicated writes   0   replay matched live 30/30
+idempotent  tasks correct 30/30   lost responses  31   deduplicated writes  11   replay matched live 30/30
+```
 
 ## Run a real agent under faults
 
@@ -67,6 +76,8 @@ tau2_faults.install()   # wraps tau2's Environment; then run tau2 as usual
 ```
 
 ## Tests
+
+From the cloned repository:
 
 ```bash
 python tests/test_replay.py    # 4 "ok" lines, no API calls
