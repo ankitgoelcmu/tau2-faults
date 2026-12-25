@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "If you use tau2-faults, please cite the paper below."
 title: "tau2-faults: tool-fault injection for tau2-bench with replay-exact grading"
 type: software
-version: 0.1.0
+version: 0.1.1
 license: MIT
 authors:
   - family-names: Goel
