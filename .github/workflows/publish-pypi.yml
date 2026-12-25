@@ -1,0 +1,101 @@
+name: Verify tau2-faults 0.1.1
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-pypi.yml']
+  workflow_dispatch:
+
+permissions: {}
+env:
+  TARGET: 24f281ee2191d401977978847316c74edcb9ec11d47159c57ef8bddd23ea0a28
+  LITELLM_LOCAL_MODEL_COST_MAP: 'True'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  verify:
+    if: github.repository == 'ankitgoelcmu/tau2-faults' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Build and check both distributions
+        run: |
+          set -euo pipefail
+          git ls-files -s | grep -v 'publish-pypi.yml' | sha256sum | grep -F 516832c05eb7d9171d0a029a858b314251e745442c216205f870c1ae0feb295c
+          sed -i 's/^version = "0.1.0"/version = "0.1.1"/' pyproject.toml
+          sed -i 's/^version: 0.1.0/version: 0.1.1/' CITATION.cff
+          sed -i 's/^__version__ = "0.1.0"/__version__ = "0.1.1"/' src/tau2_faults/__init__.py
+          git add -u
+          git ls-files -s | grep -v 'publish-pypi.yml' | sha256sum | grep -F "$TARGET"
+          python -m pip install -q build twine
+          python -m build
+          python -m twine check --strict dist/*
+          sha256sum dist/*
+          python - <<'PY'
+          from zipfile import ZipFile
+          from pathlib import Path
+          from email import message_from_bytes
+          import re
+          with ZipFile(next(Path('dist').glob('*.whl'))) as z:
+              assert z.read('tau2_faults/__init__.py') == Path('src/tau2_faults/__init__.py').read_bytes()
+              meta = message_from_bytes(z.read(next(n for n in z.namelist() if n.endswith('/METADATA'))))
+              assert meta['Version'] == '0.1.1'
+              assert meta.get_payload(decode=True).decode().strip() == Path('README.md').read_text().strip()
+          for url in re.findall(r'\]\(([^)]+)\)', Path('README.md').read_text()):
+              assert url.startswith('https://'), url
+          PY
+      - name: Test the documented install from a clean directory
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          python3.12 -m venv .venv
+          source .venv/bin/activate
+          git clone -q https://github.com/sierra-research/tau2-bench.git
+          git -C tau2-bench checkout 033bf082f48e4a3c6a1256208e93cf2ce9c3bb6f
+          python -m pip install -q -e ./tau2-bench
+          export TAU2_DATA_DIR="$PWD/tau2-bench/data"
+          echo "TAU2_DATA_DIR=$TAU2_DATA_DIR" >> "$GITHUB_ENV"
+          python -m pip install tau2-faults
+          python -m pip check
+          tau2-faults --help
+          git clone -q https://github.com/ankitgoelcmu/tau2-faults.git
+          cd tau2-faults
+          cmp tests/test_replay.py "$GITHUB_WORKSPACE/tests/test_replay.py"
+          cmp examples/quickstart.py "$GITHUB_WORKSPACE/examples/quickstart.py"
+          python examples/quickstart.py | tee "$RUNNER_TEMP/old.txt"
+          python tests/test_replay.py | tee "$RUNNER_TEMP/old-tests.txt"
+          test "$(grep -c '^ok test_' "$RUNNER_TEMP/old-tests.txt")" = 4
+      - name: Verify the wheel, public example and all replay tests
+        run: |
+          set -euo pipefail
+          source "$RUNNER_TEMP/.venv/bin/activate"
+          python -m pip install --no-index dist/*.whl
+          python -m pip check
+          tau2-faults --help
+          python - <<'PY'
+          from pathlib import Path
+          import re, tau2_faults
+          assert tau2_faults.__version__ == '0.1.1'
+          code = re.findall(r'```python\n(.*?)```', Path('README.md').read_text(), re.S)
+          assert len(code) == 1
+          exec(code[0])
+          print("Python example passed")
+          PY
+          python examples/quickstart.py | tee "$RUNNER_TEMP/new.txt"
+          cmp "$RUNNER_TEMP/old.txt" "$RUNNER_TEMP/new.txt"
+          grep -E '^baseline +tasks correct 28/30 +lost responses +31 +deduplicated writes +0 +replay matched live 30/30' "$RUNNER_TEMP/new.txt"
+          grep -E '^idempotent +tasks correct 30/30 +lost responses +31 +deduplicated writes +11 +replay matched live 30/30' "$RUNNER_TEMP/new.txt"
+          python tests/test_replay.py | tee "$RUNNER_TEMP/new-tests.txt"
+          cmp "$RUNNER_TEMP/old-tests.txt" "$RUNNER_TEMP/new-tests.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: tau2-faults-verified
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
