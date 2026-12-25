@@ -1,91 +1,112 @@
 # tau2-faults
 
+**tau2-faults** is a Python plug-in for testing how AI agents recover from unreliable tools in [τ²-bench](https://github.com/sierra-research/tau2-bench). It simulates timeouts, temporary outages and stale data in the airline and retail domains. You can compare recovery strategies without editing the benchmark.
+
 [![PyPI](https://img.shields.io/pypi/v/tau2-faults)](https://pypi.org/project/tau2-faults/) [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24356187.svg)](https://doi.org/10.5281/zenodo.24356187)
 
-**Author:** Ankit Goel ([ORCID 0009-0000-8939-8745](https://orcid.org/0009-0000-8939-8745), [Google Scholar](https://scholar.google.com/citations?user=yolQbdIAAAAJ)).
+## Why use it?
 
-Tool-fault injection for [τ²-bench](https://github.com/sierra-research/tau2-bench), without changing τ²-bench's code.
+An airline agent requests a booking and gets a timeout. Did the booking go through? If the agent retries, the customer might end up with two reservations. If it stops, the customer might have none.
 
-Real tools fail. A write can succeed while its reply is lost, a service can return a transient error, and a read can come from a replica that is one write behind. `tau2-faults` adds these faults to τ²-bench's airline and retail domains, so you can measure how agents recover:
+The same uncertainty affects grading. A grader that skips every failed call can miss a real booking. A grader that repeats every call can create a booking that never existed. **tau2-faults records which operations ran** so you can check whether replay reconstructs the same database the agent left behind.
 
-| Fault | What the agent sees | What happened |
+## Who is it for?
+
+- **Agent developers** can test what their agent does when a tool stops responding.
+- **Platform engineers** can compare ordinary retries with a service that recognizes repeated requests.
+- **Researchers** can run paired experiments and check whether replay preserves the original outcome.
+
+## What can you test?
+
+| Fault | What the agent sees | What the service did |
 |---|---|---|
-| transient error | `503 Service Unavailable` | nothing ran |
-| lost response | `504 Gateway Timeout` | the write **ran**, but the reply was lost |
-| stale read | an older value | the read came from a replica one write behind |
+| Transient error | `503 Service Unavailable` | Rejected the call before execution. |
+| Lost response | `504 Gateway Timeout` | Ran the write but lost the reply. |
+| Stale read | An older value | Read from a replica one write behind. |
 
-Faults can be **uniform** or **bursty** (a Gilbert–Elliott process: healthy and degraded periods). An optional **idempotent** condition deduplicates repeated identical writes, like an API with idempotency keys.
-
-## Why a plug-in is needed: grading stays exact
-
-τ²-bench grades a run by replaying the conversation into a fresh database and comparing hashes. A tool that fails after or before committing breaks that replay ([issue #608](https://github.com/sierra-research/tau2-bench/issues/608)): replay may count a write that never happened, or miss one that ran before its reply was lost.
-
-`tau2-faults` records what each faulted call did and replays it the same way: a call that failed before committing is skipped, a write that ran but lost its reply is applied with the recorded reply, and a deduplicated write changes nothing the second time. Tests check that, under every fault kind at a 40% fault rate, replay rebuilds exactly the live final database (25 airline and 25 retail tasks).
+Choose independent failures (`uniform`) or clusters of failures during outages (`bursty`). The `baseline` condition lets repeated writes through. The `idempotent` condition reuses the first result for the same tool and arguments within an episode. This can also merge two intentional identical requests, so check that the rule fits your task.
 
 ## Install
 
-τ²-bench is not on PyPI, so install it first. Python 3.12 or later.
+Use Git and Python 3.12 for the commands below. The [tested τ²-bench revision](https://github.com/sierra-research/tau2-bench/commit/033bf082f48e4a3c6a1256208e93cf2ce9c3bb6f) supports Python 3.12 and 3.13. Install it separately from the plug-in.
+
+From a fresh directory on macOS or Linux, run these commands in the same shell.
 
 ```bash
-git clone https://github.com/sierra-research/tau2-bench
-git -C tau2-bench checkout 033bf082f48e4a3c6a1256208e93cf2ce9c3bb6f   # the version tested
-pip install -e tau2-bench
-pip install tau2-faults
+python3.12 -m venv .venv
+source .venv/bin/activate
+git clone https://github.com/sierra-research/tau2-bench.git
+git -C tau2-bench checkout 033bf082f48e4a3c6a1256208e93cf2ce9c3bb6f
+python -m pip install -e ./tau2-bench
+export TAU2_DATA_DIR="$PWD/tau2-bench/data"
+python -m pip install tau2-faults
+tau2-faults --help
 ```
-
-Other τ²-bench versions may work, but the plug-in wraps `Environment.get_response` and `Environment.set_state`, so changes to those can break it. Run the tests below after upgrading.
 
 ## Try it free (no API keys)
 
-The example and the tests are in this repository, not in the PyPI package, so clone it first:
+The [example](https://github.com/ankitgoelcmu/tau2-faults/blob/main/examples/quickstart.py) and [tests](https://github.com/ankitgoelcmu/tau2-faults/blob/main/tests/test_replay.py) live in the source repository. Clone it next to `tau2-bench`, or enter your existing `tau2-faults` checkout.
 
 ```bash
-git clone https://github.com/ankitgoelcmu/tau2-faults
+git clone https://github.com/ankitgoelcmu/tau2-faults.git
 cd tau2-faults
 python examples/quickstart.py
+python tests/test_replay.py
 ```
 
-A scripted agent replays each airline task's reference actions while half of its tool calls fail. It prints how many tasks still end correct with and without idempotency, and confirms that replay grading matched the live database. It takes about a minute. On a clean install (macOS, Python 3.12, τ²-bench at the commit above) it printed:
+The scripted agent follows the reference actions for 30 airline tasks. Each tool call has a 50% chance of a fault. Every write fault hides the response, and the agent retries failed calls up to twice. No model runs.
 
-```
-baseline    tasks correct 28/30   lost responses  31   deduplicated writes   0   replay matched live 30/30
-idempotent  tasks correct 30/30   lost responses  31   deduplicated writes  11   replay matched live 30/30
-```
+| Scripted run | Tasks correct | Lost responses | Writes deduplicated | Replay matched live |
+|---|---:|---:|---:|---:|
+| Baseline | 28/30 | 31 | 0 | 30/30 |
+| Idempotent | 30/30 | 31 | 11 | 30/30 |
 
-## Run a real agent under faults
-
-τ²-bench simulates the customer with a second model (default `gpt-4.1-2025-04-14`), so set `OPENAI_API_KEY` as well as your agent's key.
-
-```bash
-tau2-faults --domain airline --condition baseline   --fault-rate 0.2 \
-    --agent-llm claude-sonnet-5-5 --num-trials 3 --out runs/airline-baseline-p20
-tau2-faults --domain airline --condition idempotent --fault-rate 0.2 \
-    --agent-llm claude-sonnet-5-5 --num-trials 3 --out runs/airline-idem-p20
-```
-
-Both conditions draw the same fault sequence for the same task and trial, so results can be compared pair by pair. Useful options: `--fault-model bursty`, `--burst-len 4`, `--lost-share 0.5`, `--stale-rate 0.1`, `--task-ids`, `--seed`. Local models through Ollama: `--agent-llm openai/<model> --agent-api-base http://localhost:11434/v1`.
-
-Each run writes τ²-bench's `results.json` and a `faults.json` with every injected fault per simulation. Rerunning the same command resumes, and retries simulations that ended in an infrastructure error.
-
-## Use it from Python
-
-```python
-import tau2_faults
-tau2_faults.CONFIG = tau2_faults.FaultConfig(condition="idempotent", fault_rate=0.2, fault_model="bursty")
-tau2_faults.install()   # wraps tau2's Environment; then run tau2 as usual
-```
+**How to read the result.** Deduplication prevented 11 repeated writes and two more tasks passed. Replay matched the live database in all 60 runs, including the two failed tasks. These counts describe the scripted example at seed 7.
 
 ## Tests
 
-From the cloned repository:
+Expect four lines starting with `ok`. The replay test covers 25 airline and 25 retail tasks under both fault patterns and both conditions, with three seeds. The other checks cover fault-free rewards, duplicate writes and matched fault schedules.
+
+The plug-in wraps `Environment.get_response` and `Environment.set_state` at runtime. If you change τ²-bench versions, rerun `python tests/test_replay.py` before comparing scores. See [τ²-bench issue #608](https://github.com/sierra-research/tau2-bench/issues/608) for background on replay.
+
+## Run a real agent under faults
+
+**Optional. These runs can incur API charges.** The CLI uses separate models for the agent and simulated customer. Configure the credentials for both providers. The customer model defaults to `gpt-4.1-2025-04-14` and uses `OPENAI_API_KEY`.
+
+Set `AGENT_MODEL` to a LiteLLM model identifier available to you. Start with one task in each condition.
 
 ```bash
-python tests/test_replay.py    # 4 "ok" lines, no API calls
+for condition in baseline idempotent; do
+  tau2-faults --domain airline --condition "$condition" --fault-rate 0.2 \
+    --agent-llm "${AGENT_MODEL:?Set AGENT_MODEL first}" --num-tasks 1 \
+    --num-trials 1 --seed 300 --out "runs/airline-$condition"
+done
+```
+
+Keep task IDs, seed and fault settings fixed for paired runs. The same call position receives the same fault draw, even if the two agents choose different tools.
+
+Each output directory contains `results.json` for benchmark results and `faults.json` for injected events. Repeating a command resumes that run and retries infrastructure errors. Use a fresh directory when changing models or settings.
+
+Useful options include `--fault-model bursty`, `--burst-len 4`, `--lost-share 0.5`, `--stale-rate 0.1` and `--task-ids`. For an Ollama agent, use `--agent-llm openai/<model> --agent-api-base http://localhost:11434/v1`. The simulated customer still uses its configured provider.
+
+## Use it from Python
+
+Install the wrappers in the same process that runs τ²-bench, before starting the benchmark.
+
+```python
+import tau2_faults
+
+tau2_faults.CONFIG = tau2_faults.FaultConfig(
+    condition="idempotent", fault_rate=0.2, fault_model="bursty"
+)
+tau2_faults.install()
 ```
 
 ## Cite
 
-If you use `tau2-faults`, please cite the paper it was built for, and the software (DOI [10.5281/zenodo.24356187](https://doi.org/10.5281/zenodo.24356187)):
+**Author:** Ankit Goel ([ORCID 0009-0000-8939-8745](https://orcid.org/0009-0000-8939-8745), [Google Scholar](https://scholar.google.com/citations?user=yolQbdIAAAAJ)).
+
+Please cite the [preprint](https://doi.org/10.20944/preprints202611.2064.v1) and the [software archive](https://doi.org/10.5281/zenodo.24356187). The [companion lab](https://github.com/ankitgoelcmu/faultline-agent) includes the experiments and instructions for checking the archived results.
 
 ```bibtex
 @misc{goel2026toolcontracts,
@@ -99,8 +120,6 @@ If you use `tau2-faults`, please cite the paper it was built for, and the softwa
 }
 ```
 
-The paper's experiments, results on four models and redacted traces are in [faultline-agent](https://github.com/ankitgoelcmu/faultline-agent).
-
 ## License
 
-MIT
+[MIT](https://github.com/ankitgoelcmu/tau2-faults/blob/main/LICENSE)
