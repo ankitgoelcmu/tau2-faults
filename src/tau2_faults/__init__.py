@@ -51,7 +51,7 @@ from dataclasses import dataclass, field
 
 FAULT_MODELS = ["uniform", "bursty"]
 BURST_FAULT_RATE = 0.8   # share of attempts that fail while the service is degraded (bursty model)
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 CONDITIONS = ["baseline", "idempotent"]
 TRANSIENT_MSG = "Error: 503 Service Unavailable. Please retry."
